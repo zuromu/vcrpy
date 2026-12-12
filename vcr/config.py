@@ -4,6 +4,7 @@ import inspect
 import os
 import re
 import types
+import weakref
 from collections import abc as collections_abc
 
 from . import filters, matchers
@@ -248,13 +249,36 @@ class VCR:
                 before_record_request = (before_record_request,)
             filter_functions.extend(before_record_request)
 
+        # A request is filtered several times while it is matched against the
+        # cassette and then recorded (see Cassette.can_play_response_for,
+        # _responses and append). Callbacks are not necessarily idempotent, and
+        # #524 shows filters with side effects running more than once, so keep
+        # the filtered result for each request object. The result is registered
+        # under its own key too, so filtering it again is a no-op.
+        filtered_requests = weakref.WeakKeyDictionary()
+        missing = object()
+
         def before_record_request(request):
-            request = copy.deepcopy(request)
+            try:
+                filtered = filtered_requests.get(request, missing)
+            except TypeError:
+                # Not weak-referenceable (e.g. tests pass plain strings).
+                filtered = missing
+            if filtered is not missing:
+                return filtered
+
+            filtered = copy.deepcopy(request)
             for function in filter_functions:
-                if request is None:
+                if filtered is None:
                     break
-                request = function(request)
-            return request
+                filtered = function(filtered)
+            try:
+                if filtered is not None:
+                    filtered_requests[filtered] = filtered
+                filtered_requests[request] = filtered
+            except TypeError:
+                pass
+            return filtered
 
         return before_record_request
 

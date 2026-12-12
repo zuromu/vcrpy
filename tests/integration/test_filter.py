@@ -221,3 +221,18 @@ def test_before_record_request_corruption(tmpdir, httpbin):
 
     assert resp["headers"]["X-Test"] == "exists"
     assert resp["form"]["test"] == "exists"
+
+
+def test_before_record_request_called_once_per_request(tmpdir, httpbin):
+    """A request is filtered once, not again for matching and recording."""
+    calls = []
+
+    def before_record(request):
+        calls.append(request)
+        return request
+
+    my_vcr = vcr.VCR(before_record_request=before_record)
+    with my_vcr.use_cassette(str(tmpdir.join("filter_once.yaml"))):
+        urlopen(httpbin.url + "/get")
+
+    assert len(calls) == 1
